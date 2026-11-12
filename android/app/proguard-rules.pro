@@ -13,12 +13,6 @@
 # classes, so the `external fun` declarations in NativeBootstrap and EmulatorActivity are
 # safe without extra rules here.
 
-# Resolved from C++ by name via GetStaticMethodID, so R8 cannot see the call site.
-# See RequestQuickActionsDialog() in app/src/main/cpp/emulator_main.cpp.
--keepclassmembers class com.izzy2lost.neonsaturn.EmulatorActivity {
-    public static void requestQuickActionsFromNative();
-}
-
 # RetroAchievements' HTTP transport, resolved from C++ by name in JNI_OnLoad.
 # See app/src/main/cpp/cheevos_session.cpp.
 -keep class com.izzy2lost.neonsaturn.CheevosHttp {

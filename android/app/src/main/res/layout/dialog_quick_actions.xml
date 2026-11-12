@@ -76,6 +76,14 @@
         app:icon="@drawable/ic_trophy" />
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/controllerMappingButton"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/quick_actions_controller" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/exitGameButton"
         style="@style/Widget.Material3.Button.OutlinedButton"
         android:layout_width="match_parent"

@@ -69,6 +69,11 @@ constexpr std::uint32_t kTouchButtonZ = 1u << 5u;
 constexpr std::uint32_t kTouchButtonL = 1u << 6u;
 constexpr std::uint32_t kTouchButtonR = 1u << 7u;
 constexpr std::uint32_t kTouchButtonStart = 1u << 8u;
+// Physical controllers only: the touch overlay reports directions separately. Matches ControllerMapping.kt.
+constexpr std::uint32_t kPadButtonUp = 1u << 9u;
+constexpr std::uint32_t kPadButtonDown = 1u << 10u;
+constexpr std::uint32_t kPadButtonLeft = 1u << 11u;
+constexpr std::uint32_t kPadButtonRight = 1u << 12u;
 
 std::mutex g_activeAppMutex;
 EmulatorApp *g_activeApp = nullptr;
@@ -229,30 +234,6 @@ void SetActiveApp(EmulatorApp *app) {
 EmulatorApp *GetActiveApp() {
     std::scoped_lock lock{g_activeAppMutex};
     return g_activeApp;
-}
-
-void RequestQuickActionsDialog() {
-    auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
-    auto *activity = static_cast<jobject>(SDL_GetAndroidActivity());
-    if (env == nullptr || activity == nullptr) {
-        return;
-    }
-
-    jclass activityClass = env->GetObjectClass(activity);
-    if (activityClass == nullptr) {
-        return;
-    }
-
-    const jmethodID method = env->GetStaticMethodID(activityClass, "requestQuickActionsFromNative", "()V");
-    if (method != nullptr) {
-        env->CallStaticVoidMethod(activityClass, method);
-        if (env->ExceptionCheck()) {
-            env->ExceptionDescribe();
-            env->ExceptionClear();
-        }
-    }
-
-    env->DeleteLocalRef(activityClass);
 }
 
 [[nodiscard]] bool IsButtonPressed(Button buttons, Button button) {
@@ -444,6 +425,35 @@ public:
         RebuildTouchDirections();
     }
 
+    /// Physical controllers are read on the Java side, where the player's button mapping is applied, and arrive here
+    /// as Saturn buttons (kTouchButton* plus kPadButton* directions) and the left stick.
+    void SetGamepadState(std::uint32_t buttonMask, float stickX, float stickY) {
+        static constexpr float kDirectionThreshold = 0.45f;
+        std::scoped_lock lock{m_inputMutex};
+
+        m_padStickX = ApplyDeadZone(stickX);
+        m_padStickY = ApplyDeadZone(stickY);
+
+        m_padButtons = Button::Default;
+        SetButtonState(m_padButtons, Button::A, (buttonMask & kTouchButtonA) != 0);
+        SetButtonState(m_padButtons, Button::B, (buttonMask & kTouchButtonB) != 0);
+        SetButtonState(m_padButtons, Button::C, (buttonMask & kTouchButtonC) != 0);
+        SetButtonState(m_padButtons, Button::X, (buttonMask & kTouchButtonX) != 0);
+        SetButtonState(m_padButtons, Button::Y, (buttonMask & kTouchButtonY) != 0);
+        SetButtonState(m_padButtons, Button::Z, (buttonMask & kTouchButtonZ) != 0);
+        SetButtonState(m_padButtons, Button::L, (buttonMask & kTouchButtonL) != 0);
+        SetButtonState(m_padButtons, Button::R, (buttonMask & kTouchButtonR) != 0);
+        SetButtonState(m_padButtons, Button::Start, (buttonMask & kTouchButtonStart) != 0);
+        SetButtonState(
+            m_padButtons, Button::Up, (buttonMask & kPadButtonUp) != 0 || m_padStickY <= -kDirectionThreshold);
+        SetButtonState(
+            m_padButtons, Button::Down, (buttonMask & kPadButtonDown) != 0 || m_padStickY >= kDirectionThreshold);
+        SetButtonState(
+            m_padButtons, Button::Left, (buttonMask & kPadButtonLeft) != 0 || m_padStickX <= -kDirectionThreshold);
+        SetButtonState(
+            m_padButtons, Button::Right, (buttonMask & kPadButtonRight) != 0 || m_padStickX >= kDirectionThreshold);
+    }
+
     // Rewind is an emulator action rather than a Saturn button, so it is pushed separately
     // from the pad state and read directly by the run loop.
     void SetRewind(bool rewind) {
@@ -453,12 +463,10 @@ public:
     int Run() {
         SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 
-        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
             SDL_Log("SDL_Init failed: %s", SDL_GetError());
             return 1;
         }
-
-        LoadGameControllerDatabase();
 
         if (!CreateWindowAndRenderer()) {
             Shutdown();
@@ -535,7 +543,6 @@ private:
     SDL_Window *m_window = nullptr;
     SDL_Renderer *m_renderer = nullptr;
     SDL_Texture *m_texture = nullptr;
-    SDL_Gamepad *m_gamepad = nullptr;
 
     // GL presenter, used only when an upscaling filter is selected.
     SDL_GLContext m_glContext = nullptr;
@@ -549,7 +556,6 @@ private:
     std::uint32_t m_glTexWidth = 0;
     std::uint32_t m_glTexHeight = 0;
 
-    SDL_JoystickID m_gamepadId = 0;
     std::mutex m_coreMutex{};
     std::mutex m_inputMutex{};
 
@@ -573,12 +579,13 @@ private:
 
     Button m_physicalButtons = Button::Default;
     Button m_touchButtons = Button::Default;
+    Button m_padButtons = Button::Default;
     bool m_physicalDpadUp = false;
     bool m_physicalDpadDown = false;
     bool m_physicalDpadLeft = false;
     bool m_physicalDpadRight = false;
-    float m_physicalStickX = 0.0f;
-    float m_physicalStickY = 0.0f;
+    float m_padStickX = 0.0f;
+    float m_padStickY = 0.0f;
     int m_touchDpadX = 0;
     int m_touchDpadY = 0;
     float m_touchAnalogX = 0.0f;
@@ -676,22 +683,6 @@ private:
                 out.setstate(std::ios::failbit);
             }
         });
-    }
-
-    void LoadGameControllerDatabase() const {
-        if (m_config.gameControllerDbPath.empty()) {
-            return;
-        }
-
-        SDL_Log("Loading controller database from %s", m_config.gameControllerDbPath.c_str());
-        const int result = SDL_AddGamepadMappingsFromFile(m_config.gameControllerDbPath.c_str());
-        if (result < 0) {
-            SDL_LogWarn(
-                SDL_LOG_CATEGORY_APPLICATION, "Failed to load controller database: %s", SDL_GetError());
-            return;
-        }
-
-        SDL_Log("Loaded %d controller mappings", result);
     }
 
     bool CreateWindowAndRenderer() {
@@ -1245,39 +1236,6 @@ private:
             RestoreGLPresenterIfLost();
             break;
 
-        case SDL_EVENT_GAMEPAD_ADDED:
-            if (m_gamepad == nullptr) {
-                m_gamepad = SDL_OpenGamepad(event.gdevice.which);
-                m_gamepadId = event.gdevice.which;
-            }
-            break;
-
-        case SDL_EVENT_GAMEPAD_REMOVED:
-            if (m_gamepad != nullptr && event.gdevice.which == m_gamepadId) {
-                SDL_CloseGamepad(m_gamepad);
-                m_gamepad = nullptr;
-                m_gamepadId = 0;
-                ResetInputs();
-            }
-            break;
-
-        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            if (!m_paused.load()) {
-                HandleGamepadAxis(event);
-            }
-            break;
-
-        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        case SDL_EVENT_GAMEPAD_BUTTON_UP:
-            if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && event.gbutton.down) {
-                RequestQuickActionsDialog();
-                break;
-            }
-            if (!m_paused.load()) {
-                HandleGamepadButton(event.gbutton.button, event.gbutton.down);
-            }
-            break;
-
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
             if (!m_paused.load()) {
@@ -1311,60 +1269,17 @@ private:
         }
     }
 
-    void HandleGamepadAxis(const SDL_Event &event) {
-        const float value =
-            event.gaxis.value < 0 ? event.gaxis.value / 32768.0f : event.gaxis.value / 32767.0f;
-
-        std::scoped_lock lock{m_inputMutex};
-        switch (static_cast<SDL_GamepadAxis>(event.gaxis.axis)) {
-        case SDL_GAMEPAD_AXIS_LEFTX:
-            m_physicalStickX = ApplyDeadZone(value);
-            RebuildPhysicalDirections();
-            break;
-        case SDL_GAMEPAD_AXIS_LEFTY:
-            m_physicalStickY = ApplyDeadZone(value);
-            RebuildPhysicalDirections();
-            break;
-        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
-            SetButtonState(m_physicalButtons, Button::C, value >= 0.5f);
-            break;
-        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
-            SetButtonState(m_physicalButtons, Button::Z, value >= 0.5f);
-            break;
-        default:
-            break;
-        }
-    }
-
-    void HandleGamepadButton(std::uint8_t button, bool pressed) {
-        std::scoped_lock lock{m_inputMutex};
-        switch (static_cast<SDL_GamepadButton>(button)) {
-        case SDL_GAMEPAD_BUTTON_SOUTH: SetButtonState(m_physicalButtons, Button::A, pressed); break;
-        case SDL_GAMEPAD_BUTTON_EAST: SetButtonState(m_physicalButtons, Button::B, pressed); break;
-        case SDL_GAMEPAD_BUTTON_WEST: SetButtonState(m_physicalButtons, Button::X, pressed); break;
-        case SDL_GAMEPAD_BUTTON_NORTH: SetButtonState(m_physicalButtons, Button::Y, pressed); break;
-        case SDL_GAMEPAD_BUTTON_START: SetButtonState(m_physicalButtons, Button::Start, pressed); break;
-        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: SetButtonState(m_physicalButtons, Button::L, pressed); break;
-        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: SetButtonState(m_physicalButtons, Button::R, pressed); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_UP: m_physicalDpadUp = pressed; RebuildPhysicalDirections(); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: m_physicalDpadDown = pressed; RebuildPhysicalDirections(); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: m_physicalDpadLeft = pressed; RebuildPhysicalDirections(); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: m_physicalDpadRight = pressed; RebuildPhysicalDirections(); break;
-        default:
-            break;
-        }
-    }
-
     void ResetInputs() {
         std::scoped_lock lock{m_inputMutex};
         m_physicalButtons = Button::Default;
         m_touchButtons = Button::Default;
+        m_padButtons = Button::Default;
         m_physicalDpadUp = false;
         m_physicalDpadDown = false;
         m_physicalDpadLeft = false;
         m_physicalDpadRight = false;
-        m_physicalStickX = 0.0f;
-        m_physicalStickY = 0.0f;
+        m_padStickX = 0.0f;
+        m_padStickY = 0.0f;
         m_touchDpadX = 0;
         m_touchDpadY = 0;
         m_touchAnalogX = 0.0f;
@@ -1372,11 +1287,10 @@ private:
     }
 
     void RebuildPhysicalDirections() {
-        static constexpr float kDirectionThreshold = 0.45f;
-        SetButtonState(m_physicalButtons, Button::Up, m_physicalDpadUp || m_physicalStickY <= -kDirectionThreshold);
-        SetButtonState(m_physicalButtons, Button::Down, m_physicalDpadDown || m_physicalStickY >= kDirectionThreshold);
-        SetButtonState(m_physicalButtons, Button::Left, m_physicalDpadLeft || m_physicalStickX <= -kDirectionThreshold);
-        SetButtonState(m_physicalButtons, Button::Right, m_physicalDpadRight || m_physicalStickX >= kDirectionThreshold);
+        SetButtonState(m_physicalButtons, Button::Up, m_physicalDpadUp);
+        SetButtonState(m_physicalButtons, Button::Down, m_physicalDpadDown);
+        SetButtonState(m_physicalButtons, Button::Left, m_physicalDpadLeft);
+        SetButtonState(m_physicalButtons, Button::Right, m_physicalDpadRight);
     }
 
     void RebuildTouchDirections() {
@@ -1479,11 +1393,11 @@ private:
 
     void OnPeripheralReport(ymir::peripheral::PeripheralReport &report) {
         std::scoped_lock lock{m_inputMutex};
-        const Button combinedButtons = m_physicalButtons & m_touchButtons;
+        const Button combinedButtons = m_physicalButtons & m_touchButtons & m_padButtons;
 
         if (report.type == ymir::peripheral::PeripheralType::AnalogPad) {
-            const float analogX = StrongerAnalogValue(m_physicalStickX, m_touchAnalogX);
-            const float analogY = StrongerAnalogValue(m_physicalStickY, m_touchAnalogY);
+            const float analogX = StrongerAnalogValue(m_padStickX, m_touchAnalogX);
+            const float analogY = StrongerAnalogValue(m_padStickY, m_touchAnalogY);
 
             report.report.analogPad.buttons = combinedButtons;
             report.report.analogPad.analog = (std::abs(analogX) > 0.01f || std::abs(analogY) > 0.01f);
@@ -1610,11 +1524,6 @@ private:
             WritePersistentSMPCData(smpcData);
         }
 
-        if (m_gamepad != nullptr) {
-            SDL_CloseGamepad(m_gamepad);
-            m_gamepad = nullptr;
-        }
-
         if (m_audioStarted && m_audioSystem.IsRunning()) {
             m_audioSystem.Stop();
         }
@@ -1704,6 +1613,15 @@ Java_com_izzy2lost_neonsaturn_EmulatorActivity_nativeUpdateTouchControls(
             static_cast<int>(dpadY),
             static_cast<float>(analogX),
             static_cast<float>(analogY));
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_izzy2lost_neonsaturn_EmulatorActivity_nativeUpdateGamepad(
+    JNIEnv *, jobject, jint buttonMask, jfloat stickX, jfloat stickY) {
+    if (auto *app = GetActiveApp(); app != nullptr) {
+        app->SetGamepadState(
+            static_cast<std::uint32_t>(buttonMask), static_cast<float>(stickX), static_cast<float>(stickY));
     }
 }
 

@@ -156,6 +156,13 @@ class BootstrapStore(context: Context) {
     fun loadTouchControlsEnabled(): Boolean =
         preferences.getBoolean(KEY_TOUCH_CONTROLS_ENABLED, true)
 
+    fun saveControllerMapping(mapping: ControllerMapping) {
+        preferences.edit().putString(KEY_CONTROLLER_MAPPING, mapping.encode()).apply()
+    }
+
+    fun loadControllerMapping(): ControllerMapping =
+        ControllerMapping.decode(preferences.getString(KEY_CONTROLLER_MAPPING, null))
+
     fun loadTouchControlsLayout(): TouchControlsLayout =
         loadTouchControlsLayoutWithDefaults(KEY_TOUCH_CONTROLS_POSITION_PREFIX, TouchControlsLayout.DEFAULT)
 
@@ -288,6 +295,7 @@ class BootstrapStore(context: Context) {
 
         private const val KEY_LIBRARY_VIEW_MODE = "library_view_mode"
         private const val KEY_TOUCH_CONTROLS_ENABLED = "touch_controls_enabled"
+        private const val KEY_CONTROLLER_MAPPING = "controller_mapping"
         private const val KEY_TOUCH_CONTROLS_POSITION_PREFIX = "touch_controls_position_"
         private const val KEY_TOUCH_CONTROLS_PORTRAIT_PREFIX = "touch_controls_portrait_position_"
     }

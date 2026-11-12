@@ -73,6 +73,34 @@
     <string name="settings_touch_controls">Touch Controls</string>
     <string name="settings_touch_controls_enabled">Show Saturn-style on-screen controls during gameplay</string>
     <string name="settings_edit_touch_controls">Edit Touch Controls Layout</string>
+    <string name="settings_controller">Controller</string>
+    <string name="settings_controller_summary">Choose which controller button presses each Saturn button. The left stick always moves, and Select opens the in-game menu.</string>
+    <string name="settings_remap_controller">Remap Controller</string>
+    <string name="controller_mapping_title">Controller Mapping</string>
+    <string name="controller_mapping_summary">Tap a Saturn button, then press the controller button to use for it.</string>
+    <string name="controller_mapping_done">Done</string>
+    <string name="controller_mapping_reset">Reset</string>
+    <string name="controller_mapping_clear">Clear</string>
+    <string name="controller_mapping_unbound">Not set</string>
+    <string name="controller_mapping_capture_title">Saturn %1$s</string>
+    <string name="controller_mapping_capture_message">Press a button on your controller. Select cancels.</string>
+    <string name="controller_dpad_up">D-Pad Up</string>
+    <string name="controller_dpad_down">D-Pad Down</string>
+    <string name="controller_dpad_left">D-Pad Left</string>
+    <string name="controller_dpad_right">D-Pad Right</string>
+    <string name="saturn_button_a">A</string>
+    <string name="saturn_button_b">B</string>
+    <string name="saturn_button_c">C</string>
+    <string name="saturn_button_x">X</string>
+    <string name="saturn_button_y">Y</string>
+    <string name="saturn_button_z">Z</string>
+    <string name="saturn_button_l">L</string>
+    <string name="saturn_button_r">R</string>
+    <string name="saturn_button_start">Start</string>
+    <string name="saturn_button_up">Up</string>
+    <string name="saturn_button_down">Down</string>
+    <string name="saturn_button_left">Left</string>
+    <string name="saturn_button_right">Right</string>
     <string name="settings_redo_setup">Redo Setup</string>
 
     <string name="about_section_title">About</string>
@@ -132,6 +160,7 @@
 
     <!-- RetroAchievements -->
     <string name="quick_actions_achievements">Achievements</string>
+    <string name="quick_actions_controller">Controller Mapping</string>
     <string name="cheevos_title">Achievements</string>
     <string name="cheevos_close">Close</string>
     <string name="cheevos_summary">%1$d of %2$d unlocked · %3$d / %4$d points</string>

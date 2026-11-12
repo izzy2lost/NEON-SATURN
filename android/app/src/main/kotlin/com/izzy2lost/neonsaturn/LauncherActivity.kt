@@ -540,6 +540,10 @@ class LauncherActivity : AppCompatActivity() {
             dialog.dismiss()
             startActivity(Intent(this, TouchControlsEditorActivity::class.java))
         }
+        // Opens on top of Settings so closing it returns there.
+        content.findViewById<MaterialButton>(R.id.remapControllerButton).setOnClickListener {
+            ControllerMappingDialog.show(this, R.style.ThemeOverlay_NeonSaturn_LibrarySettingsDialog, store)
+        }
 
         content.findViewById<TextView>(R.id.aboutVersionText).text =
             getString(R.string.about_version, AboutDialogs.appVersion(this))

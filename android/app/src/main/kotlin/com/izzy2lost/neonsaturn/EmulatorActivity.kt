@@ -3,6 +3,7 @@ package com.izzy2lost.neonsaturn
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import android.text.format.DateUtils
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -27,6 +29,16 @@ class EmulatorActivity : SDLActivity() {
     private var quickActionsDialog: AlertDialog? = null
     private var saveStateSlotsDialog: AlertDialog? = null
     private var achievementsDialog: AlertDialog? = null
+    private var controllerMappingDialog: AlertDialog? = null
+    private val gamepad = GamepadInputTracker(ControllerMapping()) { mask, stickX, stickY ->
+        runCatching { nativeUpdateGamepad(mask, stickX, stickY) }
+    }
+    // A controller unplugged mid-press never sends its key-ups.
+    private val inputDeviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = Unit
+        override fun onInputDeviceChanged(deviceId: Int) = Unit
+        override fun onInputDeviceRemoved(deviceId: Int) = gamepad.reset()
+    }
     private var saveStateOperationRunning = false
     private var touchControlsView: TouchControlsView? = null
     private var cheevosPopups: Achievements.Popups? = null
@@ -41,7 +53,7 @@ class EmulatorActivity : SDLActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = BootstrapStore(this)
-        updateCurrentInstance(this)
+        gamepad.mapping = store.loadControllerMapping()
         refreshTouchControlsOverlay()
         if (Achievements.launchArguments(this).isNotEmpty()) {
             cheevosPopups = Achievements.Popups(
@@ -53,8 +65,9 @@ class EmulatorActivity : SDLActivity() {
 
     override fun onResume() {
         super.onResume()
-        updateCurrentInstance(this)
         refreshTouchControlsOverlay()
+        gamepad.mapping = store.loadControllerMapping()
+        getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputDeviceListener, null)
         cheevosHandler.removeCallbacks(cheevosPoll)
         cheevosHandler.post(cheevosPoll)
     }
@@ -65,10 +78,14 @@ class EmulatorActivity : SDLActivity() {
     }
 
     override fun onPause() {
+        getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(inputDeviceListener)
         cheevosHandler.removeCallbacks(cheevosPoll)
         suspendTouchControls()
         if (quickActionsDialog?.isShowing == true) {
             quickActionsDialog?.dismiss()
+        }
+        if (controllerMappingDialog?.isShowing == true) {
+            controllerMappingDialog?.dismiss()
         }
         if (saveStateSlotsDialog?.isShowing == true) {
             saveStateSlotsDialog?.dismiss()
@@ -89,13 +106,13 @@ class EmulatorActivity : SDLActivity() {
         if (achievementsDialog?.isShowing == true) {
             achievementsDialog?.dismiss()
         }
+        if (controllerMappingDialog?.isShowing == true) {
+            controllerMappingDialog?.dismiss()
+        }
         cheevosHandler.removeCallbacks(cheevosPoll)
         cheevosPopups?.clear()
         cheevosPopups = null
         removeTouchControlsOverlay()
-        if (currentInstance === this) {
-            updateCurrentInstance(null)
-        }
         super.onDestroy()
     }
 
@@ -119,7 +136,19 @@ class EmulatorActivity : SDLActivity() {
             return true
         }
 
+        // Controllers are read here rather than by SDL so the player's mapping applies; keyboards still go to SDL.
+        if (gamepad.onKeyEvent(event)) {
+            return true
+        }
+
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (gamepad.onMotionEvent(event)) {
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun getArguments(): Array<String> {
@@ -147,6 +176,7 @@ class EmulatorActivity : SDLActivity() {
         quickActionsDialog?.isShowing == true ||
             saveStateSlotsDialog?.isShowing == true ||
             achievementsDialog?.isShowing == true ||
+            controllerMappingDialog?.isShowing == true ||
             saveStateOperationRunning
 
     private fun showQuickActionsDialog() {
@@ -194,6 +224,11 @@ class EmulatorActivity : SDLActivity() {
             dialog.dismiss()
             showAchievementsDialog()
         }
+        content.findViewById<MaterialButton>(R.id.controllerMappingButton).setOnClickListener {
+            resumeOnDismiss = false
+            dialog.dismiss()
+            showControllerMappingDialog()
+        }
         content.findViewById<MaterialButton>(R.id.exitGameButton).setOnClickListener {
             resumeOnDismiss = false
             nativeExitEmulator()
@@ -227,6 +262,24 @@ class EmulatorActivity : SDLActivity() {
         }
         achievementsDialog = dialog
         dialog.show()
+    }
+
+    /** Remaps the controller; stays paused until it is closed, then plays on with the new mapping. */
+    private fun showControllerMappingDialog() {
+        if (isFinishing || isDestroyed) {
+            resumeEmulation()
+            return
+        }
+        val dialogContext = ContextThemeWrapper(this, R.style.ThemeOverlay_NeonSaturn_LibrarySurface)
+        controllerMappingDialog = ControllerMappingDialog.show(
+            dialogContext,
+            R.style.ThemeOverlay_NeonSaturn_QuickActionsDialog,
+            store,
+        ) {
+            controllerMappingDialog = null
+            gamepad.mapping = store.loadControllerMapping()
+            resumeEmulation()
+        }
     }
 
     private fun resumeEmulation() {
@@ -412,6 +465,8 @@ class EmulatorActivity : SDLActivity() {
 
     private fun suspendTouchControls() {
         touchControlsView?.inputSuspended = true
+        // A menu takes the controller's events, so releases would be missed: let go of everything now.
+        gamepad.reset()
         pushTouchControlsState(0, 0, 0, 0f, 0f)
         pushRewind(false)
     }
@@ -445,6 +500,7 @@ class EmulatorActivity : SDLActivity() {
     private external fun nativeLoadState(slotIndex: Int): String
     private external fun nativeGetSaveStatesDirectory(): String
     private external fun nativeExitEmulator()
+    private external fun nativeUpdateGamepad(buttonMask: Int, stickX: Float, stickY: Float)
     private external fun nativeUpdateTouchControls(
         buttonMask: Int,
         dpadX: Int,
@@ -454,9 +510,6 @@ class EmulatorActivity : SDLActivity() {
     )
 
     companion object {
-        @Volatile
-        private var currentInstance: EmulatorActivity? = null
-
         private const val CHEEVOS_POLL_MS = 250L
 
         private const val EXTRA_IPL_PATH = "com.izzy2lost.neonsaturn.extra.IPL_PATH"
@@ -513,16 +566,5 @@ class EmulatorActivity : SDLActivity() {
                 putExtra(EXTRA_REWIND_ENABLED, rewindEnabled)
                 putExtra(EXTRA_CARTRIDGE, cartridge)
             }
-
-        private fun updateCurrentInstance(instance: EmulatorActivity?) {
-            currentInstance = instance
-        }
-
-        @JvmStatic
-        fun requestQuickActionsFromNative() {
-            currentInstance?.runOnUiThread {
-                currentInstance?.showQuickActionsDialog()
-            }
-        }
     }
 }
