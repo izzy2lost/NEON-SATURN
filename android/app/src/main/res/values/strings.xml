@@ -74,9 +74,11 @@
     <string name="settings_touch_controls_enabled">Show Saturn-style on-screen controls during gameplay</string>
     <string name="settings_edit_touch_controls">Edit Touch Controls Layout</string>
     <string name="settings_controller">Controller</string>
-    <string name="settings_controller_summary">Choose which controller button presses each Saturn button. The left stick always moves, and Select opens the in-game menu.</string>
+    <string name="settings_controller_summary">Pick the 3D (analog) or standard Saturn pad, and choose which controller button presses each Saturn button. The left stick always moves, and Select opens the in-game menu.</string>
     <string name="settings_remap_controller">Remap Controller</string>
     <string name="controller_mapping_title">Controller Mapping</string>
+    <string name="controller_analog_pad">3D Control Pad (analog)</string>
+    <string name="controller_analog_pad_summary">On: the analog 3D Control Pad, used by NiGHTS and other analog games. Off: the standard Saturn Control Pad, for games that misbehave with the 3D pad. In a game, the switch happens when this list closes.</string>
     <string name="controller_mapping_summary">Tap a Saturn button, then press the controller button to use for it.</string>
     <string name="controller_mapping_done">Done</string>
     <string name="controller_mapping_reset">Reset</string>

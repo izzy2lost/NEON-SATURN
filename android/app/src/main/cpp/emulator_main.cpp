@@ -215,6 +215,8 @@ BootstrapConfig BootstrapConfigFromArgs(int argc, char **argv) {
             config.transparentMeshes = ParseBoolArg(value);
         } else if (const auto value = ArgValue(argument, "--rewind="); !value.empty()) {
             config.rewindEnabled = ParseBoolArg(value);
+        } else if (const auto value = ArgValue(argument, "--analog-pad="); !value.empty()) {
+            config.analogPad = ParseBoolArg(value);
         } else if (const auto value = ArgValue(argument, "--cartridge="); !value.empty()) {
             config.cartridge.assign(value);
         } else if (const auto value = ArgValue(argument, "--cheevos-user="); !value.empty()) {
@@ -402,6 +404,17 @@ public:
         SDL_Event quit_event{};
         quit_event.type = SDL_EVENT_QUIT;
         SDL_PushEvent(&quit_event);
+    }
+
+    /// Swaps the port 1 controller between the 3D Control Pad and the standard Control Pad.
+    /// Safe while a game is running: frames step under m_coreMutex.
+    void SetAnalogPad(bool analog) {
+        std::scoped_lock lock{m_coreMutex};
+        if (m_config.analogPad == analog) {
+            return;
+        }
+        m_config.analogPad = analog;
+        ConnectPort1Pad();
     }
 
     void SetTouchControls(std::uint32_t buttonMask, int dpadX, int dpadY, float analogX, float analogY) {
@@ -1029,7 +1042,7 @@ private:
 
         m_saturn.SMPC.GetPeripheralPort1().SetPeripheralReportCallback(
             util::MakeClassMemberOptionalCallback<&EmulatorApp::OnPeripheralReport>(this));
-        m_saturn.SMPC.GetPeripheralPort1().ConnectAnalogPad();
+        ConnectPort1Pad();
 
         const auto iplLoadResult = util::LoadIPLROM(m_config.iplPath, m_saturn);
         if (!iplLoadResult.succeeded) {
@@ -1149,6 +1162,16 @@ private:
                 cart == Cart::DRAM8Mbit    ? "8 Mbit DRAM"
                 : cart == Cart::DRAM32Mbit ? "32 Mbit DRAM"
                                            : "48 Mbit DRAM");
+    }
+
+    void ConnectPort1Pad() {
+        auto &port = m_saturn.SMPC.GetPeripheralPort1();
+        if (m_config.analogPad) {
+            port.ConnectAnalogPad();
+        } else {
+            port.ConnectControlPad();
+        }
+        SDL_Log("Port 1: %s", m_config.analogPad ? "3D Control Pad" : "Control Pad");
     }
 
     // Swaps in the imported IPL ROM made for the disc's region, if one is better than the one loaded.
@@ -1588,6 +1611,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_izzy2lost_neonsaturn_EmulatorActivity_nativeSetRewind(JNIEnv *, jobject, jboolean rewind) {
     if (auto *app = GetActiveApp(); app != nullptr) {
         app->SetRewind(rewind == JNI_TRUE);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_izzy2lost_neonsaturn_EmulatorActivity_nativeSetAnalogPad(JNIEnv *, jobject, jboolean analog) {
+    if (auto *app = GetActiveApp(); app != nullptr) {
+        app->SetAnalogPad(analog == JNI_TRUE);
     }
 }
 

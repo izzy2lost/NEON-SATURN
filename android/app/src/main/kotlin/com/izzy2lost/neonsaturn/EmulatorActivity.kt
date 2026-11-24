@@ -166,6 +166,8 @@ class EmulatorActivity : SDLActivity() {
         arguments += "--deinterlace=${intent.getBooleanExtra(EXTRA_DEINTERLACE, false)}"
         arguments += "--transparent-meshes=${intent.getBooleanExtra(EXTRA_TRANSPARENT_MESHES, false)}"
         arguments += "--rewind=${intent.getBooleanExtra(EXTRA_REWIND_ENABLED, false)}"
+        // SDL asks for the arguments from super.onCreate(), before [store] is set.
+        arguments += "--analog-pad=${BootstrapStore(this).loadAnalogPadEnabled()}"
         intent.getStringExtra(EXTRA_CARTRIDGE)?.let { arguments += "--cartridge=$it" }
         // Read here rather than passed as extras, so the token never sits in the launch intent.
         arguments += Achievements.launchArguments(this)
@@ -264,7 +266,7 @@ class EmulatorActivity : SDLActivity() {
         dialog.show()
     }
 
-    /** Remaps the controller; stays paused until it is closed, then plays on with the new mapping. */
+    /** Remaps the controller; stays paused until it is closed, then plays on with the new mapping and pad type. */
     private fun showControllerMappingDialog() {
         if (isFinishing || isDestroyed) {
             resumeEmulation()
@@ -278,6 +280,7 @@ class EmulatorActivity : SDLActivity() {
         ) {
             controllerMappingDialog = null
             gamepad.mapping = store.loadControllerMapping()
+            nativeSetAnalogPad(store.loadAnalogPadEnabled())
             resumeEmulation()
         }
     }
@@ -495,6 +498,7 @@ class EmulatorActivity : SDLActivity() {
 
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSetRewind(rewind: Boolean)
+    private external fun nativeSetAnalogPad(analog: Boolean)
     private external fun nativeSetGameBand(top: Float, bottom: Float)
     private external fun nativeSaveState(slotIndex: Int): String
     private external fun nativeLoadState(slotIndex: Int): String

@@ -163,6 +163,14 @@ class BootstrapStore(context: Context) {
     fun loadControllerMapping(): ControllerMapping =
         ControllerMapping.decode(preferences.getString(KEY_CONTROLLER_MAPPING, null))
 
+    /** Port 1 controller: true plugs in the 3D Control Pad (analog), false the standard Control Pad. */
+    fun saveAnalogPadEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_ANALOG_PAD_ENABLED, enabled).apply()
+    }
+
+    fun loadAnalogPadEnabled(): Boolean =
+        preferences.getBoolean(KEY_ANALOG_PAD_ENABLED, true)
+
     fun loadTouchControlsLayout(): TouchControlsLayout =
         loadTouchControlsLayoutWithDefaults(KEY_TOUCH_CONTROLS_POSITION_PREFIX, TouchControlsLayout.DEFAULT)
 
@@ -296,6 +304,7 @@ class BootstrapStore(context: Context) {
         private const val KEY_LIBRARY_VIEW_MODE = "library_view_mode"
         private const val KEY_TOUCH_CONTROLS_ENABLED = "touch_controls_enabled"
         private const val KEY_CONTROLLER_MAPPING = "controller_mapping"
+        private const val KEY_ANALOG_PAD_ENABLED = "analog_pad_enabled"
         private const val KEY_TOUCH_CONTROLS_POSITION_PREFIX = "touch_controls_position_"
         private const val KEY_TOUCH_CONTROLS_PORTRAIT_PREFIX = "touch_controls_portrait_position_"
     }

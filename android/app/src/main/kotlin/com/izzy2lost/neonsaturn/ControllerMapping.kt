@@ -12,6 +12,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
  * Which controller input drives each Saturn button. Inputs are Android key codes; analog triggers count as
@@ -263,6 +264,10 @@ object ControllerMappingDialog {
         val inflater = LayoutInflater.from(themedContext)
         val content = inflater.inflate(R.layout.dialog_controller_mapping, null, false)
         val list = content.findViewById<LinearLayout>(R.id.controllerMappingList)
+        content.findViewById<MaterialSwitch>(R.id.analogPadSwitch).apply {
+            isChecked = store.loadAnalogPadEnabled()
+            setOnCheckedChangeListener { _, isChecked -> store.saveAnalogPadEnabled(isChecked) }
+        }
         var captureDialog: AlertDialog? = null
 
         val bindingViews = ControllerMapping.TARGETS.map { target ->
