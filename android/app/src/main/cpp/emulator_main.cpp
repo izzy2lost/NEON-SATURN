@@ -1058,12 +1058,6 @@ private:
             }
         }
 
-        m_saturn.LoadInternalBackupMemoryImage(SavesDirectory() / "internal.bkr", false, error);
-        if (error) {
-            SDL_Log("Internal backup RAM setup failed: %s", error.message().c_str());
-            return false;
-        }
-
         error.clear();
         ymir::smpc::PersistentSMPCData smpcData{};
         if (LoadPersistentSMPCData(StateDirectory() / "smpc.bin", smpcData, error)) {
@@ -1105,6 +1099,9 @@ private:
             m_saturn.LoadDisc(std::move(disc));
             UseIPLForRegion();
             InsertExpansionCartridge();
+            if (!LoadPerGameInternalBackupMemory()) {
+                return false;
+            }
             m_coreInitialized = true;
         }
 
@@ -1124,6 +1121,92 @@ private:
             m_rewindBuffer.Start();
         }
         return true;
+    }
+
+    // Each game gets its own 32 KiB internal backup memory, as desktop Ymir does with its per-game option. One shared
+    // image ran out of room: Shining Force III needs about half of it, so a couple of other games' saves left it unable
+    // to save at all. Needs the disc header, so it runs after LoadDisc and before the first frame.
+    bool LoadPerGameInternalBackupMemory() {
+        const std::filesystem::path dir = SavesDirectory() / "games";
+        std::error_code error{};
+        std::filesystem::create_directories(dir, error);
+        if (error) {
+            SDL_Log("Failed to create per-game saves directory: %s", error.message().c_str());
+            return false;
+        }
+
+        const std::filesystem::path path = dir / (GameFileName() + ".bkr");
+        const bool isNew = !std::filesystem::is_regular_file(path, error);
+        error.clear();
+        m_saturn.LoadInternalBackupMemoryImage(path, false, error);
+        if (error) {
+            SDL_Log("Internal backup RAM setup failed: %s", error.message().c_str());
+            return false;
+        }
+        if (isNew) {
+            SeedFromSharedBackupMemory();
+        }
+        SDL_Log("Internal backup RAM: %s", path.filename().c_str());
+        return true;
+    }
+
+    // Brings saves over from the old shared image the first time a game gets its own memory. They are copied only while
+    // at least half the memory stays free, so a nearly full shared image cannot leave a game without room for a big
+    // save. The shared image is opened copy-on-write and never changed.
+    void SeedFromSharedBackupMemory() {
+        const std::filesystem::path sharedPath = SavesDirectory() / "internal.bkr";
+        if (!std::filesystem::is_regular_file(sharedPath)) {
+            return;
+        }
+        std::error_code error{};
+        ymir::bup::BackupMemory shared{};
+        if (shared.LoadFrom(sharedPath, true, error) != ymir::bup::BackupMemoryImageLoadResult::Success ||
+            !shared.IsHeaderValid()) {
+            SDL_Log("Old shared backup RAM could not be read; starting this game with empty memory");
+            return;
+        }
+        if (shared.List().empty()) {
+            return;
+        }
+        const uint32_t used = shared.GetUsedBlocks();
+        const uint32_t total = shared.GetTotalBlocks();
+        if (used * 2 > total) {
+            SDL_Log("Old shared backup RAM is %u/%u blocks full; starting this game with empty memory", used, total);
+            return;
+        }
+        auto &internal = m_saturn.mem.GetInternalBackupRAM();
+        if (internal.CopyFrom(shared)) {
+            SDL_Log("Copied old shared backup RAM saves (%u/%u blocks) into this game's memory", used, total);
+        }
+    }
+
+    // "<title> [<serial>]", the same naming desktop Ymir uses for its per-game backup memory files, so they can be
+    // moved between the two. Falls back to the disc image's file name when the header has no serial.
+    std::string GameFileName() const {
+        const auto sanitize = [](std::string text) {
+            for (char &ch : text) {
+                if (ch == ':' || ch == '|' || ch == '<' || ch == '>' || ch == '/' || ch == '\\' || ch == '*' ||
+                    ch == '?' || ch == '"' || static_cast<unsigned char>(ch) < 0x20 || (ch & 0x80)) {
+                    ch = '_';
+                }
+            }
+            const auto first = text.find_first_not_of(' ');
+            const auto last = text.find_last_not_of(' ');
+            text = first == std::string::npos ? std::string{} : text.substr(first, last - first + 1);
+            if (text.size() > 96) {
+                text.resize(96);
+            }
+            return text;
+        };
+
+        const auto &header = m_saturn.GetCDInterface().GetDiscHeader();
+        const std::string serial = sanitize(header.productNumber);
+        if (!serial.empty()) {
+            const std::string title = sanitize(header.gameTitle);
+            return title.empty() ? "[" + serial + "]" : title + " [" + serial + "]";
+        }
+        std::string stem = sanitize(std::filesystem::path{m_config.discPath}.stem().string());
+        return stem.empty() ? std::string{"nodisc"} : stem;
     }
 
     // Fills the cartridge slot from the setting. "auto" follows the game database, which is what the SNK fighters
